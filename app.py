@@ -8,9 +8,39 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+import requests
 import yfinance as yf
+from io import StringIO
 
-from nifty200_fetch import field, get_symbols
+CONSTITUENTS_URL = "https://nsearchives.nseindia.com/content/indices/ind_nifty200list.csv"
+
+
+def get_symbols() -> list[str]:
+    """Load the official NIFTY 200 constituent list and map to Yahoo tickers."""
+    response = requests.get(CONSTITUENTS_URL, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+    response.raise_for_status()
+    constituents = pd.read_csv(StringIO(response.content.decode("utf-8-sig")))
+    symbol_col = next((c for c in constituents.columns if c.strip().upper() == "SYMBOL"), None)
+    if not symbol_col:
+        raise ValueError(f"NSE CSV has no SYMBOL column. Columns: {list(constituents.columns)}")
+    symbols = constituents[symbol_col].dropna().astype(str).str.strip().str.upper()
+    symbols = symbols[symbols.ne("")].drop_duplicates().tolist()
+    if len(symbols) < 150:
+        raise ValueError(f"Expected around 200 constituents; found only {len(symbols)}")
+    return [f"{s}.NS" for s in symbols]
+
+
+def field(data: pd.DataFrame, ticker: str, name: str) -> pd.Series:
+    """Get a field from yfinance output across its possible column layouts."""
+    if isinstance(data.columns, pd.MultiIndex):
+        if (name, ticker) in data.columns:
+            return data[(name, ticker)].dropna()
+        if (ticker, name) in data.columns:
+            return data[(ticker, name)].dropna()
+        return pd.Series(dtype="float64")
+    if name in data.columns:
+        return data[name].dropna()
+    return pd.Series(dtype="float64")
 
 st.set_page_config(page_title="NIFTY 200 Dashboard", layout="wide")
 st.title("NIFTY 200 – Order Blocks & Liquidity")
